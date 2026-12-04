@@ -1077,9 +1077,24 @@ project(':core') {
     // org.apache.directory.api/api-all and org.apache.directory.api/api-ldap-schema-data
     testImplementation.exclude module: 'api-ldap-schema-data'
     releaseOnly
+    // Third-party Kafka Connect connector uber jars (ODP-7413). These bundle their own copies of shared libraries
+    // (e.g. an old lz4-java 1.3.x with the same net.jpountz.lz4 package, and kafka-clients classes), so they must
+    // NOT be placed in libs/, which is on the classpath of every Kafka process including the broker (ODP-8937).
+    // They are shipped in libs/connectors/ instead, which is loaded via Connect's isolated plugin.path classloaders.
+    connectPlugins {
+      transitive = false
+    }
   }
 
   dependencies {
+    if (includeConnectors) {
+      connectPlugins 'org.mongodb.kafka:mongo-kafka:3.0.0.3.3.6.7-SNAPSHOT:all@jar'
+      connectPlugins 'com.google.cloud:pubsub-group-kafka-connector:1.3.3.3.3.6.7-SNAPSHOT@jar'
+      connectPlugins 'io.aiven:aiven-kafka-connect-s3:2.15.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
+      connectPlugins 'io.aiven:aiven-kafka-connect-jdbc:6.12.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
+      connectPlugins 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.4.3.0.3.3.6.7-SNAPSHOT@jar'
+      connectPlugins 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:4.18.0.4.3.0.3.3.6.7-SNAPSHOT:uber@jar'
+    }
     releaseOnly log4jReleaseLibs
     // `core` is often used in users' tests, define the following dependencies as `api` for backwards compatibility
     // even though the `core` module doesn't expose any public API
@@ -1284,6 +1299,8 @@ project(':core') {
     from(configurations.runtimeClasspath) { into("libs/") }
     from(configurations.archives.artifacts.files) { into("libs/") }
     from(configurations.releaseOnly) { into("libs/") }
+    // Kept out of libs/ (the shared classpath); point Connect's plugin.path at this directory.
+    from(configurations.connectPlugins) { into("libs/connectors/") }
     from(project.siteDocsTar) { into("site-docs/") }
     from(project(':tools').jar) { into("libs/") }
     from(project(':tools').configurations.runtimeClasspath) { into("libs/") }
@@ -3682,14 +3699,7 @@ project(':connect:runtime') {
     testRuntimeOnly libs.bcpkix
     testRuntimeOnly runtimeTestLibs
 
-    if (includeConnectors) {
-      implementation 'org.mongodb.kafka:mongo-kafka:3.0.0.3.3.6.7-SNAPSHOT:all@jar'
-      implementation 'com.google.cloud:pubsub-group-kafka-connector:1.3.3.3.3.6.7-SNAPSHOT@jar'
-      implementation 'io.aiven:aiven-kafka-connect-s3:2.15.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      implementation 'io.aiven:aiven-kafka-connect-jdbc:6.12.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      implementation 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      implementation 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:4.18.0.4.3.0.3.3.6.7-SNAPSHOT:uber@jar'
-    }
+    // Connector plugins enabled via -PincludeConnectors=true are packaged by :core's `connectPlugins` configuration.
     implementation 'com.linkedin.cruisecontrol:cruise-control-metrics-reporter:2.5.146@jar'
   }
 
