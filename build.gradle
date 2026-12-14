@@ -2977,6 +2977,56 @@ project(':connect:runtime') {
     swagger
   }
 
+  // Third-party connectors must not sit on runtimeClasspath. releaseTarGz copies that
+  // classpath into libs/, which the broker and MirrorMaker load in alphabetical order.
+  // Shaded SLF4J 2.x and legacy LZ4 inside those JARs then hide slf4j-reload4j and lz4-java.
+  // Each configuration is one plugin directory. Uber JARs are non-transitive so their
+  // embedded copies are not also expanded into libs/.
+  if (includeConnectors) {
+    configurations {
+      mongodbPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      pubsubPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      kinesisPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      camelAwsSqsPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      aivenJdbcPlugin {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes {
+          attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+          attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+          attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+          attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+      }
+      aivenS3Plugin {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes {
+          attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+          attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+          attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+          attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+      }
+    }
+  }
+
   archivesBaseName = "connect-runtime"
 
   dependencies {
@@ -3027,12 +3077,13 @@ project(':connect:runtime') {
     testRuntimeOnly libs.bcpkix
 
     if (includeConnectors) {
-      implementation 'org.mongodb.kafka:mongo-kafka:2.0.0.3.3.6.6-SNAPSHOT:all@jar'
-      implementation 'com.google.cloud:pubsub-group-kafka-connector:1.2.0.3.3.6.6-SNAPSHOT@jar'
-      implementation 'io.aiven:aiven-kafka-connect-s3:2.15.0.3.3.6.6-SNAPSHOT@jar'
-      implementation 'io.aiven:aiven-kafka-connect-jdbc:6.10.0.3.3.6.6-SNAPSHOT@jar'
-      implementation 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.3.3.6.6-SNAPSHOT@jar'
-      implementation 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:3.21.0.3.7.2.3.3.6.6-SNAPSHOT:uber@jar'
+      mongodbPlugin 'org.mongodb.kafka:mongo-kafka:2.0.0.3.3.6.6-SNAPSHOT:all@jar'
+      pubsubPlugin 'com.google.cloud:pubsub-group-kafka-connector:1.2.0.3.3.6.6-SNAPSHOT@jar'
+      // No @jar suffix: that notation selects the artifact only and drops the runtime variant.
+      aivenS3Plugin 'io.aiven:aiven-kafka-connect-s3:2.15.0.3.3.6.6-SNAPSHOT'
+      aivenJdbcPlugin 'io.aiven:aiven-kafka-connect-jdbc:6.10.0.3.3.6.6-SNAPSHOT'
+      kinesisPlugin 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.3.3.6.6-SNAPSHOT@jar'
+      camelAwsSqsPlugin 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:3.21.0.3.7.2.3.3.6.6-SNAPSHOT:uber@jar'
     }
     implementation 'com.linkedin.cruisecontrol:cruise-control-metrics-reporter:2.5.137@jar'
   }
@@ -3056,6 +3107,38 @@ project(':connect:runtime') {
 
   jar {
     dependsOn copyDependantLibs
+  }
+
+  if (includeConnectors) {
+    def connectorPluginDirs = [
+      mongodbPlugin   : 'mongodb',
+      pubsubPlugin    : 'pubsub',
+      kinesisPlugin   : 'kinesis',
+      camelAwsSqsPlugin: 'camel-aws-sqs',
+      aivenJdbcPlugin : 'aiven-jdbc',
+      aivenS3Plugin   : 'aiven-s3',
+    ]
+    // Captured here so the tar task closure does not resolve configurations against :core.
+    def runtimeConfigs = configurations
+
+    tasks.create(name: 'stageConnectorPlugins', type: Copy) { Copy copyTask ->
+      connectorPluginDirs.each { configName, dirName ->
+        copyTask.from(runtimeConfigs.getByName(configName)) {
+          into dirName
+        }
+      }
+      into "$buildDir/connector-plugins"
+      duplicatesStrategy 'exclude'
+    }
+
+    project(':core').tasks.named('releaseTarGz').configure { tar ->
+      dependsOn project(':connect:runtime').tasks.named('stageConnectorPlugins')
+      connectorPluginDirs.each { configName, dirName ->
+        tar.from(runtimeConfigs.getByName(configName)) {
+          into "plugins/${dirName}"
+        }
+      }
+    }
   }
 
   task genConnectConfigDocs(type: JavaExec) {
