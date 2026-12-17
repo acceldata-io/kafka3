@@ -19,7 +19,7 @@ for more details). See below for how to use a specific Scala version or all of t
     ./gradlew jar
 
 Follow instructions in https://kafka.apache.org/quickstart
-
+Trial change
 ### Build source jar ###
     ./gradlew srcJar
 
