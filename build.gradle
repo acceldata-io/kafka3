@@ -1077,23 +1077,65 @@ project(':core') {
     // org.apache.directory.api/api-all and org.apache.directory.api/api-ldap-schema-data
     testImplementation.exclude module: 'api-ldap-schema-data'
     releaseOnly
-    // Third-party Kafka Connect connector uber jars (ODP-7413). These bundle their own copies of shared libraries
-    // (e.g. an old lz4-java 1.3.x with the same net.jpountz.lz4 package, and kafka-clients classes), so they must
-    // NOT be placed in libs/, which is on the classpath of every Kafka process including the broker (ODP-8937).
-    // They are shipped in libs/connectors/ instead, which is loaded via Connect's isolated plugin.path classloaders.
-    connectPlugins {
-      transitive = false
+  }
+
+  // Third-party Kafka Connect connector uber jars bundle their own copies of shared libraries
+  // (an old lz4-java and SLF4J), so they must not be placed in libs/. Each connector gets its own
+  // plugins/<name>/ directory and Connect classloader. Uber JARs are non-transitive.
+  if (includeConnectors) {
+    configurations {
+      mongodbPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      pubsubPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      kinesisPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      camelAwsSqsPlugin {
+        transitive = false
+        canBeConsumed = false
+        canBeResolved = true
+      }
+      aivenJdbcPlugin {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes {
+          attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+          attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+          attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+          attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+      }
+      aivenS3Plugin {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes {
+          attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+          attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+          attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+          attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+      }
     }
   }
 
   dependencies {
     if (includeConnectors) {
-      connectPlugins 'org.mongodb.kafka:mongo-kafka:3.0.0.3.3.6.7-SNAPSHOT:all@jar'
-      connectPlugins 'com.google.cloud:pubsub-group-kafka-connector:1.3.3.3.3.6.7-SNAPSHOT@jar'
-      connectPlugins 'io.aiven:aiven-kafka-connect-s3:2.15.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      connectPlugins 'io.aiven:aiven-kafka-connect-jdbc:6.12.0.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      connectPlugins 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.4.3.0.3.3.6.7-SNAPSHOT@jar'
-      connectPlugins 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:4.18.0.4.3.0.3.3.6.7-SNAPSHOT:uber@jar'
+      mongodbPlugin 'org.mongodb.kafka:mongo-kafka:3.0.0.3.3.6.7-SNAPSHOT:all@jar'
+      pubsubPlugin 'com.google.cloud:pubsub-group-kafka-connector:1.3.3.3.3.6.7-SNAPSHOT@jar'
+      // No @jar suffix: that notation selects the artifact only and drops the runtime variant.
+      aivenS3Plugin 'io.aiven:aiven-kafka-connect-s3:2.15.0.4.3.0.3.3.6.7-SNAPSHOT'
+      aivenJdbcPlugin 'io.aiven:aiven-kafka-connect-jdbc:6.12.0.4.3.0.3.3.6.7-SNAPSHOT'
+      kinesisPlugin 'com.amazonaws:amazon-kinesis-kafka-connecter:0.0.8.4.3.0.3.3.6.7-SNAPSHOT@jar'
+      camelAwsSqsPlugin 'org.apache.camel.kafkaconnector:camel-aws-sqs-sink-kafka-connector:4.18.0.4.3.0.3.3.6.7-SNAPSHOT:uber@jar'
     }
     releaseOnly log4jReleaseLibs
     // `core` is often used in users' tests, define the following dependencies as `api` for backwards compatibility
@@ -1299,8 +1341,15 @@ project(':core') {
     from(configurations.runtimeClasspath) { into("libs/") }
     from(configurations.archives.artifacts.files) { into("libs/") }
     from(configurations.releaseOnly) { into("libs/") }
-    // Kept out of libs/ (the shared classpath); point Connect's plugin.path at this directory.
-    from(configurations.connectPlugins) { into("libs/connectors/") }
+    // Kept out of libs/ (the shared classpath). Each subdirectory is one Connect plugin.
+    if (includeConnectors) {
+      from(configurations.mongodbPlugin) { into("plugins/mongodb/") }
+      from(configurations.pubsubPlugin) { into("plugins/pubsub/") }
+      from(configurations.kinesisPlugin) { into("plugins/kinesis/") }
+      from(configurations.camelAwsSqsPlugin) { into("plugins/camel-aws-sqs/") }
+      from(configurations.aivenJdbcPlugin) { into("plugins/aiven-jdbc/") }
+      from(configurations.aivenS3Plugin) { into("plugins/aiven-s3/") }
+    }
     from(project.siteDocsTar) { into("site-docs/") }
     from(project(':tools').jar) { into("libs/") }
     from(project(':tools').configurations.runtimeClasspath) { into("libs/") }
@@ -3699,7 +3748,7 @@ project(':connect:runtime') {
     testRuntimeOnly libs.bcpkix
     testRuntimeOnly runtimeTestLibs
 
-    // Connector plugins enabled via -PincludeConnectors=true are packaged by :core's `connectPlugins` configuration.
+    // Connector plugins enabled via -PincludeConnectors=true are packaged under plugins/<name>/ by :core.
     implementation 'com.linkedin.cruisecontrol:cruise-control-metrics-reporter:2.5.146@jar'
   }
 
